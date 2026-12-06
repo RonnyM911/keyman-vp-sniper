@@ -1,6 +1,8 @@
 .env
 state.json
 riot-profile/
+riot_storage_state.json
+riot_storage_state.b64
 sniper.log*
 __pycache__/
 *.pyc

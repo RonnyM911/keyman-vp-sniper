@@ -471,3 +471,109 @@ def test_riot_login_launches_native_chrome_when_available(tmp_path: Path, monkey
     assert launched[0][0] == r"C:\Chrome\chrome.exe"
     assert any("--user-data-dir=" in arg for arg in launched[0])
     assert "--no-sandbox" not in launched[0]
+
+
+def test_paste_browser_uses_storage_state_b64_in_headless_mode(tmp_path: Path, monkeypatch):
+    import base64
+    import json
+    import sys
+    import types
+    from keyman_sniper.redeemer import _paste_browser
+
+    seen_headless: list[bool] = []
+    seen_states: list[dict] = []
+
+    class FakeLocator:
+        def __init__(self, selector: str):
+            self.selector = selector
+            self.first = self
+
+        def count(self) -> int:
+            return 0 if ("captcha" in self.selector or "riotbar-link-id" in self.selector) else 1
+
+        def fill(self, value: str, timeout: int = 5000) -> None:
+            pass
+
+        def click(self, timeout: int = 5000) -> None:
+            pass
+
+    class FakePage:
+        url = "https://shop.riotgames.com/en-us/redeem/"
+
+        def bring_to_front(self):
+            pass
+
+        def goto(self, url: str, **kw):
+            pass
+
+        def locator(self, selector: str):
+            return FakeLocator(selector)
+
+    class FakeContext:
+        pages: list = []
+
+        def new_page(self):
+            p = FakePage()
+            self.pages.append(p)
+            return p
+
+        def close(self):
+            pass
+
+    class FakeBrowser:
+        def new_context(self, storage_state=None, **kw):
+            seen_states.append(storage_state)
+            return FakeContext()
+
+        def close(self):
+            pass
+
+    class FakePlaywright:
+        def __enter__(self):
+            def fail_cdp(url):
+                raise RuntimeError("no cdp")
+
+            def launch_browser(headless=False, **kw):
+                seen_headless.append(headless)
+                return FakeBrowser()
+
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(
+                    connect_over_cdp=fail_cdp,
+                    launch=launch_browser,
+                )
+            )
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: FakePlaywright()))
+    state_b64 = base64.b64encode(json.dumps({"cookies": [{"name": "sid", "value": "1"}], "origins": []}).encode()).decode()
+    s = Settings(
+        **{
+            **_settings(tmp_path, mode="browser").__dict__,
+            "auto_submit": True,
+            "headless_browser": True,
+            "riot_storage_state_b64": state_b64,
+        }
+    )
+    ok, detail = _paste_browser("RA-7VHMCLPEQ58GC3YG", s)
+    assert ok is True
+    assert seen_headless == [True]
+    assert seen_states == [{"cookies": [{"name": "sid", "value": "1"}], "origins": []}]
+
+
+def test_redeem_code_includes_browser_status_in_telegram_message(tmp_path: Path, monkeypatch):
+    sent: list[str] = []
+    monkeypatch.setattr("keyman_sniper.redeemer.copy_to_clipboard", lambda c: True)
+    monkeypatch.setattr("keyman_sniper.redeemer.beep_alert", lambda: None)
+    monkeypatch.setattr("keyman_sniper.redeemer._paste_browser", lambda *a, **k: (True, "Filled and submitted in browser."))
+    monkeypatch.setattr("keyman_sniper.redeemer._send_telegram", lambda t, c, text: sent.append(text) or True)
+
+    redeem_code(
+        "RA-7VHMCLPEQ58GC3YG",
+        _settings(tmp_path, mode="browser", tg_token="bot1", tg_chat="999"),
+        dry_run=False,
+    )
+    assert len(sent) == 1
+    assert "Filled and submitted in browser." in sent[0]

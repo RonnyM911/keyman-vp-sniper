@@ -152,21 +152,33 @@ def launch_browser_context(playwright: object, profile_dir: object) -> object:
 
 
 def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
+    import base64
+    import json
     import time
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
         own_context = False
+        own_browser = None
         context = None
         try:
             browser = p.chromium.connect_over_cdp(settings.cdp_url)
             context = browser.contexts[0] if browser.contexts else browser.new_context()
         except Exception:
-            if settings.browser_profile_dir is None:
-                raise
-            settings.browser_profile_dir.mkdir(parents=True, exist_ok=True)
-            context = launch_browser_context(p, settings.browser_profile_dir)
-            own_context = True
+            if settings.riot_storage_state_b64:
+                state_dict = json.loads(base64.b64decode(settings.riot_storage_state_b64).decode("utf-8"))
+                own_browser = p.chromium.launch(headless=settings.headless_browser)
+                context = own_browser.new_context(
+                    storage_state=state_dict,
+                    viewport={"width": 1280, "height": 800},
+                )
+                own_context = True
+            else:
+                if settings.browser_profile_dir is None:
+                    raise
+                settings.browser_profile_dir.mkdir(parents=True, exist_ok=True)
+                context = launch_browser_context(p, settings.browser_profile_dir)
+                own_context = True
 
         try:
             page = None
@@ -222,6 +234,11 @@ def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
                     context.close()
                 except Exception:
                     pass
+            if own_browser is not None:
+                try:
+                    own_browser.close()
+                except Exception:
+                    pass
 
 
 def _paste_client(code: str, settings: Settings) -> tuple[bool, str]:
@@ -252,11 +269,13 @@ def _paste_client(code: str, settings: Settings) -> tuple[bool, str]:
     return True, f"Pasted into client at {coords}."
 
 
-def _notify_remote(code: str, settings: Settings, video_url: str | None) -> bool:
+def _notify_remote(code: str, settings: Settings, video_url: str | None, detail: str | None = None) -> bool:
     msg = (
         f"VP-код из ролика @K3ymaN: {code}\n"
         f"Активировать: {settings.redeem_url}"
     )
+    if detail:
+        msg += f"\nСтатус: {detail}"
     if video_url:
         msg += f"\nВидео: {video_url}"
 
@@ -300,7 +319,7 @@ def redeem_code(
         except Exception as exc:
             detail = f"Client paste failed ({exc}); code stays in clipboard."
 
-    notified = _notify_remote(code, settings, video_url)
+    notified = _notify_remote(code, settings, video_url, detail=detail)
 
     return RedeemReport(
         clipboard_ok=clip_ok,

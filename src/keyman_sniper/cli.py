@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
+import dataclasses
+import json
 import logging
 import shutil
 import subprocess
@@ -210,28 +213,39 @@ def calibrate_coords(store: SeenStore) -> None:
     print(f"Сохранены координаты ({x}, {y}) в {store.path}. Можно также указать CLIENT_COORDS={x},{y} в .env.")
 
 
+def export_riot_state(settings: Settings, out_path: Path = Path("riot_storage_state.b64")) -> Path:
+    """Export logged-in Riot cookies/storage_state from riot-profile to base64 file."""
+    from playwright.sync_api import sync_playwright
+    from keyman_sniper.redeemer import launch_browser_context
+
+    profile_dir = (settings.browser_profile_dir or Path("riot-profile")).resolve()
+    if not profile_dir.exists():
+        raise RuntimeError(f"Profile directory not found: {profile_dir}. Run `riot-login` first.")
+
+    with sync_playwright() as p:
+        ctx = launch_browser_context(p, profile_dir)
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(settings.redeem_url, wait_until="domcontentloaded", timeout=30000)
+            if page.locator("[data-riotbar-link-id='login']:visible").count() > 0:
+                raise RuntimeError("Riot account is not signed in inside riot-profile; run `riot-login` first.")
+            state = ctx.storage_state()
+        finally:
+            ctx.close()
+
+    encoded = base64.b64encode(json.dumps(state).encode("utf-8")).decode("ascii")
+    out_path.write_text(encoded, encoding="utf-8")
+    print(f"Экспортирована сессия Riot в {out_path} ({len(state.get('cookies', []))} cookies).")
+    return out_path
+
+
 def _with_store_coords(settings: Settings, store: SeenStore) -> Settings:
     if settings.client_coords is not None:
         return settings
     saved = store.load_coords()
     if saved is None:
         return settings
-    return Settings(
-        channel_id=settings.channel_id,
-        channel_handle=settings.channel_handle,
-        poll_interval_sec=settings.poll_interval_sec,
-        gemini_api_key=settings.gemini_api_key,
-        gemini_model=settings.gemini_model,
-        target_mode=settings.target_mode,
-        cdp_url=settings.cdp_url,
-        redeem_url=settings.redeem_url,
-        client_coords=saved,
-        state_path=settings.state_path,
-        auto_submit=settings.auto_submit,
-        telegram_bot_token=settings.telegram_bot_token,
-        telegram_chat_id=settings.telegram_chat_id,
-        discord_webhook_url=settings.discord_webhook_url,
-    )
+    return dataclasses.replace(settings, client_coords=saved)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -253,6 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("calibrate", help="Save mouse coordinates for Valorant client input box")
     sub.add_parser("riot-login", help="Sign in once to Riot Games inside the persistent browser profile")
+    sub.add_parser("export-riot-state", help="Export Riot session cookies from riot-profile to riot_storage_state.b64")
     return parser
 
 
@@ -276,6 +291,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "riot-login":
         riot_login(settings)
+        return 0
+    if args.command == "export-riot-state":
+        export_riot_state(settings)
         return 0
     return 1
 

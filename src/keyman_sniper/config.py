@@ -40,6 +40,8 @@ class Settings:
     telegram_chat_id: str | None = None
     discord_webhook_url: str | None = None
     browser_profile_dir: Path | None = None
+    headless_browser: bool = False
+    riot_storage_state_b64: str | None = None
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -100,4 +102,6 @@ def load_settings(env_path: Path | None = None) -> Settings:
         telegram_chat_id=_clean_opt(os.environ.get("TELEGRAM_CHAT_ID")),
         discord_webhook_url=_clean_opt(os.environ.get("DISCORD_WEBHOOK_URL")),
         browser_profile_dir=Path(profile_raw),
+        headless_browser=_parse_bool(os.environ.get("HEADLESS_BROWSER"), default=False),
+        riot_storage_state_b64=_clean_opt(os.environ.get("RIOT_STORAGE_STATE_B64")),
     )
