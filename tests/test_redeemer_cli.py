@@ -577,3 +577,26 @@ def test_redeem_code_includes_browser_status_in_telegram_message(tmp_path: Path,
     )
     assert len(sent) == 1
     assert "Filled and submitted in browser." in sent[0]
+
+
+def test_filter_storage_state_keeps_only_riot_domains():
+    from keyman_sniper.cli import filter_storage_state
+
+    state = {
+        "cookies": [
+            {"name": "ssid", "domain": "auth.riotgames.com", "value": "a"},
+            {"name": "geo", "domain": "shop.riotgames.com", "value": "b"},
+            {"name": "tdid", "domain": ".riotgames.com", "value": "c"},
+            {"name": "SID", "domain": ".google.com", "value": "secret-google"},
+            {"name": "SID", "domain": ".youtube.com", "value": "secret-yt"},
+            {"name": "sessionid", "domain": "steamcommunity.com", "value": "steam"},
+            {"name": "evil", "domain": "notriotgames.com", "value": "x"},
+        ],
+        "origins": [
+            {"origin": "https://shop.riotgames.com", "localStorage": []},
+            {"origin": "https://accounts.google.com", "localStorage": []},
+        ],
+    }
+    out = filter_storage_state(state)
+    assert [c["value"] for c in out["cookies"]] == ["a", "b", "c"]
+    assert [o["origin"] for o in out["origins"]] == ["https://shop.riotgames.com"]

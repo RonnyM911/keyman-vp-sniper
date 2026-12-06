@@ -213,6 +213,21 @@ def calibrate_coords(store: SeenStore) -> None:
     print(f"Сохранены координаты ({x}, {y}) в {store.path}. Можно также указать CLIENT_COORDS={x},{y} в .env.")
 
 
+def filter_storage_state(state: dict, allowed_suffix: str = "riotgames.com") -> dict:
+    """Keep only Riot cookies/origins so unrelated accounts (Google, Steam, ...) never leave this PC."""
+    from urllib.parse import urlparse
+
+    def domain_ok(domain: str) -> bool:
+        host = domain.lstrip(".").lower()
+        return host == allowed_suffix or host.endswith("." + allowed_suffix)
+
+    cookies = [c for c in state.get("cookies", []) if domain_ok(str(c.get("domain", "")))]
+    origins = [
+        o for o in state.get("origins", []) if domain_ok(urlparse(str(o.get("origin", ""))).hostname or "")
+    ]
+    return {"cookies": cookies, "origins": origins}
+
+
 def export_riot_state(settings: Settings, out_path: Path = Path("riot_storage_state.b64")) -> Path:
     """Export logged-in Riot cookies/storage_state from riot-profile to base64 file."""
     from playwright.sync_api import sync_playwright
@@ -229,7 +244,7 @@ def export_riot_state(settings: Settings, out_path: Path = Path("riot_storage_st
             page.goto(settings.redeem_url, wait_until="domcontentloaded", timeout=30000)
             if page.locator("[data-riotbar-link-id='login']:visible").count() > 0:
                 raise RuntimeError("Riot account is not signed in inside riot-profile; run `riot-login` first.")
-            state = ctx.storage_state()
+            state = filter_storage_state(ctx.storage_state())
         finally:
             ctx.close()
 
