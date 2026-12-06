@@ -294,6 +294,9 @@ def test_paste_browser_bails_when_riotbar_login_visible(tmp_path: Path, monkeypa
                 return 1
             return 0
 
+        def click(self, timeout: int = 5000) -> None:
+            pass
+
     class FakePage:
         url = "https://shop.riotgames.com/en-us/redeem/"
 
@@ -600,3 +603,71 @@ def test_filter_storage_state_keeps_only_riot_domains():
     out = filter_storage_state(state)
     assert [c["value"] for c in out["cookies"]] == ["a", "b", "c"]
     assert [o["origin"] for o in out["origins"]] == ["https://shop.riotgames.com"]
+
+
+def test_paste_browser_refreshes_sso_when_login_click_clears_login_button(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from keyman_sniper.redeemer import _paste_browser
+
+    actions: list[str] = []
+    state = {"logged_in": False}
+
+    class FakeLocator:
+        def __init__(self, selector: str):
+            self.selector = selector
+            self.first = self
+
+        def count(self) -> int:
+            if "captcha" in self.selector:
+                return 0
+            if "riotbar-link-id" in self.selector:
+                return 0 if state["logged_in"] else 1
+            if "textarea" in self.selector or "submit" in self.selector:
+                return 1
+            return 0
+
+        def click(self, timeout: int = 5000) -> None:
+            actions.append(f"click:{self.selector}")
+            if "riotbar-link-id" in self.selector:
+                state["logged_in"] = True
+
+        def fill(self, value: str, timeout: int = 5000) -> None:
+            actions.append(f"fill:{value}")
+
+    class FakePage:
+        url = "https://shop.riotgames.com/en-us/redeem/"
+
+        def bring_to_front(self):
+            pass
+
+        def wait_for_load_state(self, *a, **kw):
+            pass
+
+        def wait_for_timeout(self, ms: int):
+            pass
+
+        def locator(self, selector: str):
+            return FakeLocator(selector)
+
+    class FakeContext:
+        pages = [FakePage()]
+
+    class FakeBrowser:
+        contexts = [FakeContext()]
+
+    class FakePlaywright:
+        def __enter__(self):
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(connect_over_cdp=lambda url: FakeBrowser())
+            )
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: FakePlaywright()))
+    s = Settings(**{**_settings(tmp_path, mode="browser").__dict__, "auto_submit": True})
+    ok, _ = _paste_browser("RA-7VHMCLPEQ58GC3YG", s)
+    assert ok is True
+    assert any("riotbar-link-id" in a for a in actions)
+    assert "fill:RA-7VHMCLPEQ58GC3YG" in actions

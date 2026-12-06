@@ -195,8 +195,24 @@ def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
             if "login" in cur_url or "auth.riotgames.com" in cur_url:
                 return False, "Login required on Riot page; code is in clipboard."
 
-            if page.locator("[data-riotbar-link-id='login']:visible").count() > 0:
-                return False, "Riot login required; run `riot-login` once (code is in clipboard)."
+            login_loc = page.locator("[data-riotbar-link-id='login']:visible").first
+            if login_loc.count() > 0:
+                # Clicking LOGIN lets Riot's ssid SSO cookie silently refresh the shop token if still valid.
+                try:
+                    login_loc.click(timeout=5000)
+                    if hasattr(page, "wait_for_load_state"):
+                        try:
+                            page.wait_for_load_state("domcontentloaded", timeout=5000)
+                        except Exception:
+                            pass
+                    time.sleep(3)
+                except Exception:
+                    pass
+                cur_url = page.url.lower()
+                if "login" in cur_url or "auth.riotgames.com" in cur_url:
+                    return False, "Riot login required; run `riot-login` once (code is in clipboard)."
+                if page.locator("[data-riotbar-link-id='login']:visible").count() > 0:
+                    return False, "Riot login required; run `riot-login` once (code is in clipboard)."
 
             # Do not attempt to bypass login walls or CAPTCHAs; hand control to user if present.
             if page.locator("iframe[src*='captcha'], iframe[src*='hcaptcha'], iframe[src*='recaptcha']").count() > 0:
