@@ -10,7 +10,10 @@ from typing import Any
 
 import httpx
 
+from keyman_sniper.config import CODE_PATTERN
+
 _INITIAL_DATA_RE = re.compile(r"(?:var\s+ytInitialData|window\[\"ytInitialData\"\])\s*=\s*")
+_PLAYER_RESP_RE = re.compile(r"(?:var\s+ytInitialPlayerResponse|window\[\"ytInitialPlayerResponse\"\])\s*=\s*")
 _HTTP_CLIENT: httpx.Client | None = None
 
 
@@ -109,7 +112,7 @@ def parse_rss_xml(xml_text: str) -> list[VideoInfo]:
     return videos
 
 
-def fetch_latest_video(channel_handle: str, channel_id: str, timeout: float = 8.0) -> VideoInfo | None:
+def fetch_latest_video(channel_handle: str, channel_id: str | None = None, timeout: float = 8.0) -> VideoInfo | None:
     """Fetch the newest uploaded video from the channel /videos page or RSS fallback."""
     handle = channel_handle.lstrip("@")
     videos_url = f"https://www.youtube.com/@{handle}/videos"
@@ -121,6 +124,8 @@ def fetch_latest_video(channel_handle: str, channel_id: str, timeout: float = 8.
     except Exception:
         pass
 
+    if not channel_id:
+        return None
     rss_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
     try:
         xml_text = _http_get_text(rss_url, timeout=timeout)
@@ -130,3 +135,24 @@ def fetch_latest_video(channel_handle: str, channel_id: str, timeout: float = 8.
     except Exception:
         pass
     return None
+
+
+def extract_code_from_description(video_url: str, timeout: float = 8.0) -> str | None:
+    """Fetch watch HTML and scan video description for an RA- code (0 Gemini tokens)."""
+    try:
+        html = _http_get_text(video_url, timeout=timeout)
+    except Exception:
+        return None
+    match = _PLAYER_RESP_RE.search(html)
+    if not match:
+        return None
+    start = html.find("{", match.end())
+    if start < 0:
+        return None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(html, start)
+    except json.JSONDecodeError:
+        return None
+    desc = str((data.get("videoDetails") or {}).get("shortDescription") or "")
+    code_match = CODE_PATTERN.search(desc.upper())
+    return code_match.group(1) if code_match else None

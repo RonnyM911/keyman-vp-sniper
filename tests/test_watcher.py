@@ -66,3 +66,18 @@ def test_fetch_latest_video_http_error_falls_back_and_dual_failure_returns_none(
 
     monkeypatch.setattr("keyman_sniper.watcher._http_get_text", raise_both)
     assert fetch_latest_video("@K3ymaN", "UCXjG17d8H0MR-X2OfFZiMDA") is None
+
+
+def test_extract_code_from_description_finds_ra_code_and_ignores_promo(monkeypatch):
+    from keyman_sniper.watcher import extract_code_from_description
+
+    html_with_code = (
+        '<script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"RzkvtWdC6XM",'
+        '"shortDescription":"Промокод keyman\\nСекретный код: RA-XJHNH9F9M6L96TBV"}};</script>'
+    )
+    monkeypatch.setattr("keyman_sniper.watcher._http_get_text", lambda url, timeout=8.0: html_with_code)
+    assert extract_code_from_description("https://www.youtube.com/watch?v=RzkvtWdC6XM") == "RA-XJHNH9F9M6L96TBV"
+
+    html_no_code = '<script>var ytInitialPlayerResponse = {"videoDetails":{"shortDescription":"Промокод keyman"}};</script>'
+    monkeypatch.setattr("keyman_sniper.watcher._http_get_text", lambda url, timeout=8.0: html_no_code)
+    assert extract_code_from_description("https://www.youtube.com/watch?v=EBSolu9Q0Xo") is None

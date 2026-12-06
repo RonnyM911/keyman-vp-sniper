@@ -17,15 +17,17 @@ class SeenStore:
 
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
-            return {"seen": {}, "client_coords": None}
+            return {"seen": {}, "channels": {}, "client_coords": None}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            return {"seen": {}, "client_coords": None}
+            return {"seen": {}, "channels": {}, "client_coords": None}
         if not isinstance(data, dict):
-            return {"seen": {}, "client_coords": None}
+            return {"seen": {}, "channels": {}, "client_coords": None}
         if not isinstance(data.get("seen"), dict):
             data["seen"] = {}
+        if not isinstance(data.get("channels"), dict):
+            data["channels"] = {}
         data.setdefault("client_coords", None)
         return data
 
@@ -52,6 +54,23 @@ class SeenStore:
     def add(self, video_id: str, code: str | None = None) -> None:
         """Mark video_id as seen and optionally store extracted code."""
         self._data = self._read()
+        self._data["seen"][video_id] = {
+            "code": code,
+            "seen_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._write()
+
+    def has_channel(self, channel_key: str) -> bool:
+        """Return True if this channel has already been seeded or polled."""
+        self._data = self._read()
+        norm = channel_key.lstrip("@").lower()
+        return norm in self._data.get("channels", {})
+
+    def mark_channel(self, channel_key: str, video_id: str, code: str | None = None) -> None:
+        """Record latest video_id for channel_key and mark video_id as seen."""
+        self._data = self._read()
+        norm = channel_key.lstrip("@").lower()
+        self._data["channels"][norm] = video_id
         self._data["seen"][video_id] = {
             "code": code,
             "seen_at": datetime.now(timezone.utc).isoformat(),

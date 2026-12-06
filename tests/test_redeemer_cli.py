@@ -671,3 +671,54 @@ def test_paste_browser_refreshes_sso_when_login_click_clears_login_button(tmp_pa
     assert ok is True
     assert any("riotbar-link-id" in a for a in actions)
     assert "fill:RA-7VHMCLPEQ58GC3YG" in actions
+
+
+def test_process_video_uses_description_code_without_calling_storyboard_or_gemini(tmp_path: Path, monkeypatch):
+    sb_called = []
+    gem_called = []
+    redeemed = []
+    monkeypatch.setattr(
+        "keyman_sniper.cli.extract_code_from_description",
+        lambda url: "RA-XJHNH9F9M6L96TBV",
+    )
+    monkeypatch.setattr("keyman_sniper.cli.scan_storyboard", lambda url: sb_called.append(url))
+    monkeypatch.setattr("keyman_sniper.cli.extract_code_with_gemini", lambda *a, **k: gem_called.append(1))
+    monkeypatch.setattr(
+        "keyman_sniper.cli.redeem_code",
+        lambda code, settings, dry_run=False, **kw: redeemed.append((code, dry_run)),
+    )
+    code = process_video("https://www.youtube.com/watch?v=RzkvtWdC6XM", _settings(tmp_path), dry_run=False)
+    assert code == "RA-XJHNH9F9M6L96TBV"
+    assert sb_called == []
+    assert gem_called == []
+    assert redeemed == [("RA-XJHNH9F9M6L96TBV", False)]
+
+
+def test_watch_step_seeds_new_channel_without_retriggering_when_other_channel_exists(tmp_path: Path, monkeypatch):
+    from keyman_sniper.config import ChannelConfig
+
+    store = SeenStore(tmp_path / "state.json")
+    store.add("EBSolu9Q0Xo", None)
+
+    def fake_fetch(handle: str, cid: str | None = None, timeout: float = 8.0):
+        if handle == "@K3ymaN":
+            return VideoInfo("EBSolu9Q0Xo", "Old Keyman", "https://www.youtube.com/watch?v=EBSolu9Q0Xo")
+        return VideoInfo("RzkvtWdC6XM", "Old GirlK1d", "https://www.youtube.com/watch?v=RzkvtWdC6XM")
+
+    processed = []
+    monkeypatch.setattr("keyman_sniper.cli.fetch_latest_video", fake_fetch)
+    monkeypatch.setattr("keyman_sniper.cli.process_video", lambda url, *a, **k: processed.append(url))
+
+    s = Settings(
+        **{
+            **_settings(tmp_path).__dict__,
+            "channels": (
+                ChannelConfig("@K3ymaN", "UCXjG17d8H0MR-X2OfFZiMDA"),
+                ChannelConfig("@GirlK1d", "UCsAr97wKeaFJN_7LtbBeKtw"),
+            ),
+        }
+    )
+    watch_step(s, store, seed_if_empty=True)
+    assert processed == []
+    assert store.has("RzkvtWdC6XM")
+    assert store.has_channel("@GirlK1d")

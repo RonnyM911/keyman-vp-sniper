@@ -15,16 +15,23 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from keyman_sniper.config import Settings, load_settings
+from keyman_sniper.config import ChannelConfig, Settings, load_settings
 from keyman_sniper.gemini_extractor import extract_code_with_gemini
 from keyman_sniper.redeemer import redeem_code
 from keyman_sniper.state import SeenStore
 from keyman_sniper.storyboard import scan_storyboard
-from keyman_sniper.watcher import fetch_latest_video
+from keyman_sniper.watcher import extract_code_from_description, fetch_latest_video
 
 
 def process_video(video_url: str, settings: Settings, dry_run: bool = True) -> str | None:
-    """Run Stage 1 storyboard scan and Stage 2 Gemini verification/fallback on video_url."""
+    """Extract VP code from description (0 tokens), sb0 storyboard, or Gemini API."""
+    desc_code = extract_code_from_description(video_url)
+    if desc_code:
+        print(f"[desc] Found code in description: {desc_code}")
+        report = redeem_code(desc_code, settings, dry_run=dry_run, video_url=video_url)
+        print(f"[redeem] code={desc_code} | {report}")
+        return desc_code
+
     print(f"[scan] Storyboard sb0 pass: {video_url}")
     hit = scan_storyboard(video_url)
 
@@ -64,25 +71,39 @@ def process_video(video_url: str, settings: Settings, dry_run: bool = True) -> s
     return final_code
 
 
+def _target_channels(settings: Settings) -> tuple[ChannelConfig, ...]:
+    if settings.channels:
+        return settings.channels
+    return (ChannelConfig(settings.channel_handle, settings.channel_id),)
+
+
 def watch_step(settings: Settings, store: SeenStore, seed_if_empty: bool = True) -> str | None:
-    """Check once for a new video on the configured channel; process if unseen."""
-    latest = fetch_latest_video(settings.channel_handle, settings.channel_id)
-    if latest is None:
-        print("[watch] Failed to fetch channel videos; will retry.")
-        return None
+    """Check all configured channels once for new uploads; process unseen ones."""
+    last_code: str | None = None
+    for ch in _target_channels(settings):
+        latest = fetch_latest_video(ch.handle, ch.channel_id)
+        if latest is None:
+            print(f"[watch] Failed to fetch videos for {ch.handle}; will retry.")
+            continue
 
-    if seed_if_empty and store.is_empty():
-        store.add(latest.video_id, code=None)
-        print(f"[watch] Seeded initial latest video: {latest.video_id} ({latest.title})")
-        return None
+        ch_key = ch.handle.lstrip("@").lower()
+        if seed_if_empty and not store.has_channel(ch_key):
+            if not store.has(latest.video_id):
+                store.mark_channel(ch_key, latest.video_id, code=None)
+                print(f"[watch] Seeded initial latest video for {ch.handle}: {latest.video_id} ({latest.title})")
+            else:
+                store.mark_channel(ch_key, latest.video_id, code=None)
+            continue
 
-    if store.has(latest.video_id):
-        return None
+        if store.has(latest.video_id):
+            continue
 
-    print(f"[watch] NEW VIDEO DETECTED: {latest.title} ({latest.url})")
-    code = process_video(latest.url, settings, dry_run=False)
-    store.add(latest.video_id, code=code)
-    return code
+        print(f"[watch] NEW VIDEO on {ch.handle}: {latest.title} ({latest.url})")
+        code = process_video(latest.url, settings, dry_run=False)
+        store.mark_channel(ch_key, latest.video_id, code=code)
+        if code:
+            last_code = code
+    return last_code
 
 
 def _set_low_priority() -> None:
@@ -136,8 +157,9 @@ def watch_loop(
         return
 
     _set_low_priority()
+    handles = ", ".join(ch.handle for ch in _target_channels(settings))
     print(
-        f"[watch] Monitoring {settings.channel_handle} ({settings.channel_id}) "
+        f"[watch] Monitoring {handles} "
         f"every {settings.poll_interval_sec}s | mode={settings.target_mode}"
     )
     while True:

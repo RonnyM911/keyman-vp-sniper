@@ -22,6 +22,20 @@ TargetMode = Literal["clipboard_only", "browser", "client"]
 
 
 @dataclass(frozen=True)
+class ChannelConfig:
+    """YouTube channel to monitor."""
+
+    handle: str
+    channel_id: str | None = None
+
+
+DEFAULT_CHANNELS: tuple[ChannelConfig, ...] = (
+    ChannelConfig("@K3ymaN", DEFAULT_CHANNEL_ID),
+    ChannelConfig("@GirlK1d", "UCsAr97wKeaFJN_7LtbBeKtw"),
+)
+
+
+@dataclass(frozen=True)
 class Settings:
     """Runtime settings loaded from environment / .env."""
 
@@ -42,6 +56,7 @@ class Settings:
     browser_profile_dir: Path | None = None
     headless_browser: bool = False
     riot_storage_state_b64: str | None = None
+    channels: tuple[ChannelConfig, ...] = ()
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -67,6 +82,29 @@ def _clean_opt(raw: str | None) -> str | None:
     return val or None
 
 
+def _parse_channels(raw: str | None, fallback_handle: str, fallback_id: str) -> tuple[ChannelConfig, ...]:
+    if raw and raw.strip():
+        items: list[ChannelConfig] = []
+        for token in raw.split(","):
+            entry = token.strip()
+            if not entry:
+                continue
+            if "=" in entry:
+                h, cid = entry.split("=", 1)
+                h = h.strip()
+                if h and not h.startswith("@"):
+                    h = f"@{h}"
+                items.append(ChannelConfig(h, cid.strip() or None))
+            else:
+                h = entry if entry.startswith("@") else f"@{entry}"
+                items.append(ChannelConfig(h, None))
+        if items:
+            return tuple(items)
+    if fallback_handle != DEFAULT_CHANNEL_HANDLE or fallback_id != DEFAULT_CHANNEL_ID:
+        return (ChannelConfig(fallback_handle, fallback_id),)
+    return DEFAULT_CHANNELS
+
+
 def load_settings(env_path: Path | None = None) -> Settings:
     """Load settings from optional .env file and process environment."""
     target_env = env_path if env_path is not None else Path.cwd() / ".env"
@@ -85,10 +123,13 @@ def load_settings(env_path: Path | None = None) -> Settings:
 
     state_file = Path(os.environ.get("STATE_PATH") or "state.json")
     profile_raw = _clean_opt(os.environ.get("BROWSER_PROFILE_DIR")) or "riot-profile"
+    ch_handle = (os.environ.get("CHANNEL_HANDLE") or DEFAULT_CHANNEL_HANDLE).strip()
+    ch_id = (os.environ.get("CHANNEL_ID") or DEFAULT_CHANNEL_ID).strip()
+    channels = _parse_channels(os.environ.get("CHANNELS"), ch_handle, ch_id)
 
     return Settings(
-        channel_id=(os.environ.get("CHANNEL_ID") or DEFAULT_CHANNEL_ID).strip(),
-        channel_handle=(os.environ.get("CHANNEL_HANDLE") or DEFAULT_CHANNEL_HANDLE).strip(),
+        channel_id=ch_id,
+        channel_handle=ch_handle,
         poll_interval_sec=poll_interval,
         gemini_api_key=_clean_opt(os.environ.get("GEMINI_API_KEY")),
         gemini_model=(os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip(),
@@ -104,4 +145,5 @@ def load_settings(env_path: Path | None = None) -> Settings:
         browser_profile_dir=Path(profile_raw),
         headless_browser=_parse_bool(os.environ.get("HEADLESS_BROWSER"), default=False),
         riot_storage_state_b64=_clean_opt(os.environ.get("RIOT_STORAGE_STATE_B64")),
+        channels=channels,
     )
