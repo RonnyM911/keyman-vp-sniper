@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import ctypes
 import logging
+import shutil
+import subprocess
 import sys
 import time
 from logging.handlers import RotatingFileHandler
@@ -146,15 +148,44 @@ def watch_loop(
         time.sleep(settings.poll_interval_sec)
 
 
+def _find_chrome_exe() -> str | None:
+    """Locate an installed Google Chrome binary on Windows/PATH."""
+    candidates = [
+        shutil.which("chrome"),
+        shutil.which("google-chrome"),
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    for cand in candidates:
+        if cand and Path(cand).exists():
+            return str(cand)
+    return None
+
+
 def riot_login(settings: Settings) -> None:
-    """Open Riot Redeem page in the persistent Playwright profile for one-time sign-in."""
+    """Open Riot Redeem page in the persistent profile for one-time sign-in."""
+    profile_dir = (settings.browser_profile_dir or Path("riot-profile")).resolve()
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Открываю {settings.redeem_url} (профиль: {profile_dir}).")
+    print("Войди в свой аккаунт Riot в открывшемся окне, затем полностью закрой это окно Chrome — сессия сохранится.")
+
+    chrome_exe = _find_chrome_exe()
+    if chrome_exe:
+        proc = subprocess.Popen(
+            [
+                chrome_exe,
+                f"--user-data-dir={profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                settings.redeem_url,
+            ]
+        )
+        proc.wait()
+        return
+
     from playwright.sync_api import sync_playwright
     from keyman_sniper.redeemer import launch_browser_context
 
-    profile_dir = settings.browser_profile_dir or Path("riot-profile")
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Открываю {settings.redeem_url} (профиль: {profile_dir}).")
-    print("Войди в свой аккаунт Riot в открывшемся окне, затем просто закрой браузер — сессия сохранится.")
     with sync_playwright() as p:
         ctx = launch_browser_context(p, profile_dir)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()

@@ -451,3 +451,23 @@ def test_paste_browser_prefers_chrome_channel_and_falls_back(tmp_path: Path, mon
     ok, _ = _paste_browser("RA-7VHMCLPEQ58GC3YG", s)
     assert ok is True
     assert channels_seen == ["chrome", None]
+
+
+def test_riot_login_launches_native_chrome_when_available(tmp_path: Path, monkeypatch):
+    from keyman_sniper import cli
+
+    launched: list[list[str]] = []
+
+    class FakeProc:
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr("keyman_sniper.cli._find_chrome_exe", lambda: r"C:\Chrome\chrome.exe")
+    monkeypatch.setattr("keyman_sniper.cli.subprocess.Popen", lambda cmd: launched.append(cmd) or FakeProc())
+
+    s = Settings(**{**_settings(tmp_path, mode="browser").__dict__, "browser_profile_dir": tmp_path / "riot-profile"})
+    cli.riot_login(s)
+    assert len(launched) == 1
+    assert launched[0][0] == r"C:\Chrome\chrome.exe"
+    assert any("--user-data-dir=" in arg for arg in launched[0])
+    assert "--no-sandbox" not in launched[0]
