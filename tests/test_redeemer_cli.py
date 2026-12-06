@@ -388,7 +388,7 @@ def test_paste_browser_selects_valorant_and_confirms_on_game_picker(tmp_path: Pa
     s = Settings(**{**_settings(tmp_path, mode="browser").__dict__, "auto_submit": True})
     ok, detail = _paste_browser("RA-7VHMCLPEQ58GC3YG", s)
     assert ok is True
-    assert any("valorant" in a.lower() for a in actions)
+    assert any("game-card-valorant" in a.lower() for a in actions)
     assert any("выберите игру" in a.lower() for a in actions)
 
 

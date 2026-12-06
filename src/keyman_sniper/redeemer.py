@@ -111,13 +111,13 @@ def _select_valorant_if_prompted(page: object) -> bool:
     import time
 
     valorant_sel = (
+        "[data-testid='game-card-valorant']:visible, "
+        "[data-testid*='valorant' i]:visible, "
         "[data-cy*='valorant' i]:visible, "
         "[aria-label*='valorant' i]:visible, "
-        "[alt*='valorant' i]:visible, "
-        "[title*='valorant' i]:visible, "
-        "img[src*='valorant' i]:visible, "
         "button:has-text('VALORANT'):visible, "
-        "a:has-text('VALORANT'):visible"
+        "a:has-text('VALORANT'):visible, "
+        "[alt*='valorant' i]:visible"
     )
     confirm_sel = (
         "button:has-text('Выберите игру'):visible:enabled, "
