@@ -142,6 +142,15 @@ def _select_valorant_if_prompted(page: object) -> bool:
     return False
 
 
+def launch_browser_context(playwright: object, profile_dir: object) -> object:
+    """Launch a persistent browser context, preferring installed Google Chrome."""
+    chromium = playwright.chromium  # type: ignore[attr-defined]
+    try:
+        return chromium.launch_persistent_context(str(profile_dir), headless=False, channel="chrome")
+    except Exception:
+        return chromium.launch_persistent_context(str(profile_dir), headless=False)
+
+
 def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
     import time
     from playwright.sync_api import sync_playwright
@@ -156,10 +165,7 @@ def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
             if settings.browser_profile_dir is None:
                 raise
             settings.browser_profile_dir.mkdir(parents=True, exist_ok=True)
-            context = p.chromium.launch_persistent_context(
-                str(settings.browser_profile_dir),
-                headless=False,
-            )
+            context = launch_browser_context(p, settings.browser_profile_dir)
             own_context = True
 
         try:

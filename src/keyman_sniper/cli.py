@@ -149,13 +149,14 @@ def watch_loop(
 def riot_login(settings: Settings) -> None:
     """Open Riot Redeem page in the persistent Playwright profile for one-time sign-in."""
     from playwright.sync_api import sync_playwright
+    from keyman_sniper.redeemer import launch_browser_context
 
     profile_dir = settings.browser_profile_dir or Path("riot-profile")
     profile_dir.mkdir(parents=True, exist_ok=True)
     print(f"Открываю {settings.redeem_url} (профиль: {profile_dir}).")
     print("Войди в свой аккаунт Riot в открывшемся окне, затем просто закрой браузер — сессия сохранится.")
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(str(profile_dir), headless=False)
+        ctx = launch_browser_context(p, profile_dir)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(settings.redeem_url, wait_until="domcontentloaded", timeout=30000)
         try:

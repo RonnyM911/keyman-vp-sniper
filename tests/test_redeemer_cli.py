@@ -387,3 +387,67 @@ def test_paste_browser_selects_valorant_and_confirms_on_game_picker(tmp_path: Pa
     assert ok is True
     assert any("valorant" in a.lower() for a in actions)
     assert any("выберите игру" in a.lower() for a in actions)
+
+
+def test_paste_browser_prefers_chrome_channel_and_falls_back(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from keyman_sniper.redeemer import _paste_browser
+
+    channels_seen: list[str | None] = []
+
+    class FakeLocator:
+        def __init__(self, selector: str):
+            self.selector = selector
+            self.first = self
+
+        def count(self) -> int:
+            return 0 if ("captcha" in self.selector or "riotbar-link-id" in self.selector) else 1
+
+        def fill(self, value: str, timeout: int = 5000) -> None:
+            pass
+
+        def click(self, timeout: int = 5000) -> None:
+            pass
+
+    class FakePage:
+        url = "https://shop.riotgames.com/en-us/redeem/"
+
+        def bring_to_front(self):
+            pass
+
+        def locator(self, selector: str):
+            return FakeLocator(selector)
+
+    class FakeContext:
+        pages = [FakePage()]
+
+        def close(self):
+            pass
+
+    class FakePlaywright:
+        def __enter__(self):
+            def fail_cdp(url):
+                raise RuntimeError("no cdp")
+
+            def launch_ctx(user_data_dir, headless=False, channel=None, **kw):
+                channels_seen.append(channel)
+                if channel == "chrome":
+                    raise RuntimeError("chrome channel unavailable")
+                return FakeContext()
+
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(
+                    connect_over_cdp=fail_cdp,
+                    launch_persistent_context=launch_ctx,
+                )
+            )
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: FakePlaywright()))
+    s = Settings(**{**_settings(tmp_path, mode="browser").__dict__, "browser_profile_dir": tmp_path / "riot-profile"})
+    ok, _ = _paste_browser("RA-7VHMCLPEQ58GC3YG", s)
+    assert ok is True
+    assert channels_seen == ["chrome", None]
