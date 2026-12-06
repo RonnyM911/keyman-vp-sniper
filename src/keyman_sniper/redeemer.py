@@ -106,6 +106,42 @@ def _send_discord(webhook_url: str, text: str) -> bool:
         return False
 
 
+def _select_valorant_if_prompted(page: object) -> bool:
+    """If Riot prompts 'Choose a game to redeem' after submit, pick VALORANT and confirm."""
+    import time
+
+    valorant_sel = (
+        "[data-cy*='valorant' i]:visible, "
+        "[aria-label*='valorant' i]:visible, "
+        "[alt*='valorant' i]:visible, "
+        "[title*='valorant' i]:visible, "
+        "img[src*='valorant' i]:visible, "
+        "button:has-text('VALORANT'):visible, "
+        "a:has-text('VALORANT'):visible"
+    )
+    confirm_sel = (
+        "button:has-text('Выберите игру'):visible:enabled, "
+        "button:has-text('Select Game'):visible:enabled, "
+        "button:has-text('Подтвердить'):visible:enabled, "
+        "button:has-text('Confirm'):visible:enabled, "
+        "button[data-cy='submit']:visible:enabled"
+    )
+
+    for _ in range(4):
+        time.sleep(0.75)
+        card = page.locator(valorant_sel).first  # type: ignore[attr-defined]
+        if card.count() == 0 and hasattr(page, "get_by_text"):
+            card = page.get_by_text("VALORANT", exact=False).first  # type: ignore[attr-defined]
+        if card.count() > 0:
+            card.click(timeout=5000)
+            time.sleep(0.3)
+            btn = page.locator(confirm_sel).first  # type: ignore[attr-defined]
+            if btn.count() > 0:
+                btn.click(timeout=5000)
+                return True
+    return False
+
+
 def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
     import time
     from playwright.sync_api import sync_playwright
@@ -165,9 +201,14 @@ def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
                 ).first
                 if submit_btn.count() > 0:
                     submit_btn.click(timeout=5000)
+                    picked = _select_valorant_if_prompted(page)
                     if own_context:
                         time.sleep(4)
-                    return True, "Filled and submitted in browser."
+                    return True, (
+                        "Filled, submitted, and selected VALORANT in browser."
+                        if picked
+                        else "Filled and submitted in browser."
+                    )
             return True, "Filled code in browser."
         finally:
             if own_context and context is not None:

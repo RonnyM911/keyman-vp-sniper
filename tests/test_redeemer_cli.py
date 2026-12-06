@@ -322,3 +322,68 @@ def test_paste_browser_bails_when_riotbar_login_visible(tmp_path: Path, monkeypa
     ok, detail = _paste_browser("RA-7VHMCLPEQ58GC3YG", _settings(tmp_path, mode="browser"))
     assert ok is False
     assert "login" in detail.lower()
+
+
+def test_paste_browser_selects_valorant_and_confirms_on_game_picker(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from keyman_sniper.redeemer import _paste_browser
+
+    actions: list[str] = []
+    submitted = {"done": False}
+
+    class FakeLocator:
+        def __init__(self, selector: str):
+            self.selector = selector
+            self.first = self
+
+        def count(self) -> int:
+            if "captcha" in self.selector or "riotbar-link-id" in self.selector:
+                return 0
+            if submitted["done"] and ("valorant" in self.selector.lower() or "выберите игру" in self.selector.lower()):
+                return 1
+            if not submitted["done"] and ("textarea" in self.selector or "submit" in self.selector):
+                return 1
+            return 0
+
+        def fill(self, value: str, timeout: int = 5000) -> None:
+            actions.append(f"fill:{value}")
+
+        def click(self, timeout: int = 5000) -> None:
+            actions.append(f"click:{self.selector}")
+            if "submit" in self.selector:
+                submitted["done"] = True
+
+    class FakePage:
+        url = "https://shop.riotgames.com/ru-ru/redeem/"
+
+        def bring_to_front(self):
+            pass
+
+        def wait_for_timeout(self, ms: int):
+            pass
+
+        def locator(self, selector: str):
+            return FakeLocator(selector)
+
+    class FakeContext:
+        pages = [FakePage()]
+
+    class FakeBrowser:
+        contexts = [FakeContext()]
+
+    class FakePlaywright:
+        def __enter__(self):
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(connect_over_cdp=lambda url: FakeBrowser())
+            )
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: FakePlaywright()))
+    s = Settings(**{**_settings(tmp_path, mode="browser").__dict__, "auto_submit": True})
+    ok, detail = _paste_browser("RA-7VHMCLPEQ58GC3YG", s)
+    assert ok is True
+    assert any("valorant" in a.lower() for a in actions)
+    assert any("выберите игру" in a.lower() for a in actions)
