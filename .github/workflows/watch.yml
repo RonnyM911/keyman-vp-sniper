@@ -1,0 +1,54 @@
+name: Watch K3ymaN for VP Codes
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      process_latest:
+        description: "Process latest video on empty state (live smoke test)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  check-channel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Restore seen video state
+        uses: actions/cache@v4
+        with:
+          path: state.json
+          key: keyman-state-${{ github.run_id }}
+          restore-keys: |
+            keyman-state-
+
+      - name: Install runtime dependencies
+        run: |
+          pip install httpx python-dotenv yt-dlp rapidocr-onnxruntime opencv-python-headless
+          pip install --no-deps -e .
+
+      - name: Check latest upload once
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TARGET_MODE: clipboard_only
+        run: |
+          if [ "${{ inputs.process_latest }}" = "true" ]; then
+            python -m keyman_sniper.cli watch --once --process-latest
+          else
+            python -m keyman_sniper.cli watch --once
+          fi
