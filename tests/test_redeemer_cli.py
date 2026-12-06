@@ -1,0 +1,214 @@
+from pathlib import Path
+
+from keyman_sniper.cli import process_video, watch_step
+from keyman_sniper.config import Settings
+from keyman_sniper.gemini_extractor import GeminiResult
+from keyman_sniper.redeemer import redeem_code
+from keyman_sniper.state import SeenStore
+from keyman_sniper.storyboard import StoryboardHit
+from keyman_sniper.watcher import VideoInfo
+
+
+def _settings(
+    tmp_path: Path,
+    mode: str = "clipboard_only",
+    api_key: str | None = "k",
+    tg_token: str | None = None,
+    tg_chat: str | None = None,
+) -> Settings:
+    return Settings(
+        channel_id="UCXjG17d8H0MR-X2OfFZiMDA",
+        channel_handle="@K3ymaN",
+        poll_interval_sec=10.0,
+        gemini_api_key=api_key,
+        gemini_model="gemini-4-hydrogen",
+        target_mode=mode,  # type: ignore[arg-type]
+        cdp_url="http://127.0.0.1:9222",
+        redeem_url="https://shop.riotgames.com/en-us/redeem/",
+        client_coords=None,
+        state_path=tmp_path / "state.json",
+        auto_submit=False,
+        telegram_bot_token=tg_token,
+        telegram_chat_id=tg_chat,
+        discord_webhook_url=None,
+    )
+
+
+def test_redeem_code_copies_and_alerts_even_when_browser_fails(tmp_path: Path, monkeypatch):
+    copied: list[str] = []
+    monkeypatch.setattr("keyman_sniper.redeemer.copy_to_clipboard", lambda c: copied.append(c) or True)
+    monkeypatch.setattr("keyman_sniper.redeemer.beep_alert", lambda: None)
+    monkeypatch.setattr(
+        "keyman_sniper.redeemer._paste_browser",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no CDP")),
+    )
+    rep = redeem_code("RA-7VHMCLPEQ58GC3YG", _settings(tmp_path, mode="browser"), dry_run=False)
+    assert copied == ["RA-7VHMCLPEQ58GC3YG"]
+    assert rep.clipboard_ok is True
+    assert rep.pasted is False
+
+
+def test_redeem_code_sends_telegram_notification_when_configured(tmp_path: Path, monkeypatch):
+    sent: list[tuple[str, str, str]] = []
+    monkeypatch.setattr("keyman_sniper.redeemer.copy_to_clipboard", lambda c: True)
+    monkeypatch.setattr("keyman_sniper.redeemer.beep_alert", lambda: None)
+    monkeypatch.setattr(
+        "keyman_sniper.redeemer._send_telegram",
+        lambda token, chat_id, text: sent.append((token, chat_id, text)) or True,
+    )
+    rep = redeem_code(
+        "RA-7VHMCLPEQ58GC3YG",
+        _settings(tmp_path, tg_token="bot1", tg_chat="999"),
+        dry_run=False,
+        video_url="https://youtu.be/EBSolu9Q0Xo",
+    )
+    assert rep.notified is True
+    assert len(sent) == 1
+    assert "RA-7VHMCLPEQ58GC3YG" in sent[0][2]
+
+
+def test_process_video_prefers_gemini_verified_code_over_sb0_on_8_vs_b(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("keyman_sniper.cli.scan_storyboard", lambda url: StoryboardHit("RA-7VHMCLPEQ5BGC3YG", 387.0))
+    monkeypatch.setattr(
+        "keyman_sniper.cli.extract_code_with_gemini",
+        lambda *a, **k: GeminiResult("RA-7VHMCLPEQ58GC3YG", 387.0, "{}"),
+    )
+    redeemed: list[tuple[str, bool]] = []
+    monkeypatch.setattr(
+        "keyman_sniper.cli.redeem_code",
+        lambda code, settings, dry_run=False, **kw: redeemed.append((code, dry_run)),
+    )
+    code = process_video("https://youtu.be/EBSolu9Q0Xo", _settings(tmp_path), dry_run=True)
+    assert code == "RA-7VHMCLPEQ58GC3YG"
+    assert redeemed == [("RA-7VHMCLPEQ58GC3YG", True)]
+
+
+def test_process_video_keeps_sb0_code_if_gemini_fails(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("keyman_sniper.cli.scan_storyboard", lambda url: StoryboardHit("RA-7VHMCLPEQ58GC3YG", 387.0))
+    monkeypatch.setattr("keyman_sniper.cli.extract_code_with_gemini", lambda *a, **k: None)
+    monkeypatch.setattr("keyman_sniper.cli.redeem_code", lambda *a, **k: None)
+    assert process_video("https://youtu.be/EBSolu9Q0Xo", _settings(tmp_path), dry_run=True) == "RA-7VHMCLPEQ58GC3YG"
+
+
+def test_watch_step_seeds_first_run_without_processing(tmp_path: Path, monkeypatch):
+    store = SeenStore(tmp_path / "state.json")
+    monkeypatch.setattr(
+        "keyman_sniper.cli.fetch_latest_video",
+        lambda *a, **k: VideoInfo("old1", "Old", "https://youtu.be/old1"),
+    )
+    called: list[str] = []
+    monkeypatch.setattr("keyman_sniper.cli.process_video", lambda url, *a, **k: called.append(url))
+    watch_step(_settings(tmp_path), store, seed_if_empty=True)
+    assert store.has("old1")
+    assert called == []
+
+
+def test_paste_client_aborts_when_valorant_window_not_found(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from keyman_sniper import redeemer
+
+    if sys.platform != "win32":
+        return
+
+    clicks: list[tuple[int, int]] = []
+    fake_pyautogui = types.SimpleNamespace(
+        click=lambda x, y: clicks.append((x, y)),
+        hotkey=lambda *a: None,
+        press=lambda *a: None,
+    )
+    monkeypatch.setitem(sys.modules, "pyautogui", fake_pyautogui)
+
+    class FakeUser32:
+        class FindWindowW:
+            argtypes = None
+            restype = None
+
+            def __new__(cls, *a):
+                return 0
+
+        class SetForegroundWindow:
+            argtypes = None
+            restype = None
+
+            def __new__(cls, *a):
+                return 0
+
+    monkeypatch.setattr(redeemer.ctypes.windll, "user32", FakeUser32)
+    s = Settings(
+        channel_id="UCXjG17d8H0MR-X2OfFZiMDA",
+        channel_handle="@K3ymaN",
+        poll_interval_sec=10.0,
+        gemini_api_key=None,
+        gemini_model="gemini-4-hydrogen",
+        target_mode="client",
+        cdp_url="http://127.0.0.1:9222",
+        redeem_url="https://shop.riotgames.com/en-us/redeem/",
+        client_coords=(500, 500),
+        state_path=tmp_path / "state.json",
+        auto_submit=False,
+    )
+    ok, detail = redeemer._paste_client("RA-7VHMCLPEQ58GC3YG", s)
+    assert ok is False
+    assert "VALORANT" in detail
+    assert clicks == []
+
+
+def test_redeem_code_runs_local_paste_before_remote_notify(tmp_path: Path, monkeypatch):
+    events: list[str] = []
+    monkeypatch.setattr("keyman_sniper.redeemer.copy_to_clipboard", lambda c: events.append("clip") or True)
+    monkeypatch.setattr("keyman_sniper.redeemer.beep_alert", lambda: events.append("beep"))
+    monkeypatch.setattr(
+        "keyman_sniper.redeemer._paste_browser",
+        lambda *a, **k: events.append("paste") or (True, "ok"),
+    )
+    monkeypatch.setattr(
+        "keyman_sniper.redeemer._notify_remote",
+        lambda *a, **k: events.append("notify") or True,
+    )
+    redeem_code("RA-7VHMCLPEQ58GC3YG", _settings(tmp_path, mode="browser", tg_token="t", tg_chat="c"), dry_run=False)
+    assert events == ["clip", "beep", "paste", "notify"]
+
+
+def test_paste_browser_bails_on_auth_page(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from keyman_sniper.redeemer import _paste_browser
+
+    class FakePage:
+        url = "https://auth.riotgames.com/login"
+
+        def bring_to_front(self):
+            pass
+
+    class FakeContext:
+        pages = [FakePage()]
+
+    class FakeBrowser:
+        contexts = [FakeContext()]
+
+    class FakePlaywright:
+        def __enter__(self):
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(connect_over_cdp=lambda url: FakeBrowser())
+            )
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: FakePlaywright()))
+    ok, detail = _paste_browser("RA-7VHMCLPEQ58GC3YG", _settings(tmp_path, mode="browser"))
+    assert ok is False
+    assert "login" in detail.lower()
+
+
+def test_watch_step_processes_latest_when_seed_if_empty_false(tmp_path: Path, monkeypatch):
+    store = SeenStore(tmp_path / "state.json")
+    monkeypatch.setattr(
+        "keyman_sniper.cli.fetch_latest_video",
+        lambda *a, **k: VideoInfo("vid1", "New", "https://youtu.be/vid1"),
+    )
+    monkeypatch.setattr("keyman_sniper.cli.process_video", lambda *a, **k: "RA-7VHMCLPEQ58GC3YG")
+    code = watch_step(_settings(tmp_path), store, seed_if_empty=False)
+    assert code == "RA-7VHMCLPEQ58GC3YG"
+    assert store.has("vid1")

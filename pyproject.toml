@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keyman-vp-sniper"
+version = "0.1.0"
+description = "Monitor @K3ymaN YouTube uploads, extract Valorant VP gift codes via Storyboard + Gemini API, and redeem/notify fast."
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.0",
+    "yt-dlp>=2026.1.0",
+    "rapidocr-onnxruntime>=1.2.0",
+    "opencv-python>=4.10.0",
+    "PyAutoGUI>=0.9.54",
+    "playwright>=1.40.0",
+]
+
+[project.optional-dependencies]
+sdk = ["google-genai>=1.0.0"]
+
+[project.scripts]
+keyman-sniper = "keyman_sniper.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

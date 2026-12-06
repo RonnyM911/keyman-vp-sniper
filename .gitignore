@@ -1,0 +1,10 @@
+.env
+state.json
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+scratch/
+*.egg-info/
+build/
+dist/
