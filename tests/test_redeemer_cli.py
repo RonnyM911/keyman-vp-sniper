@@ -212,3 +212,113 @@ def test_watch_step_processes_latest_when_seed_if_empty_false(tmp_path: Path, mo
     code = watch_step(_settings(tmp_path), store, seed_if_empty=False)
     assert code == "RA-7VHMCLPEQ58GC3YG"
     assert store.has("vid1")
+
+
+def test_paste_browser_fills_riot_textarea_and_clicks_submit_via_persistent_profile(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from keyman_sniper.redeemer import _paste_browser
+
+    actions: list[str] = []
+
+    class FakeLocator:
+        def __init__(self, selector: str):
+            self.selector = selector
+            self.first = self
+
+        def count(self) -> int:
+            if "captcha" in self.selector or "login" in self.selector:
+                return 0
+            return 1
+
+        def fill(self, value: str, timeout: int = 5000) -> None:
+            actions.append(f"fill:{self.selector}:{value}")
+
+        def click(self, timeout: int = 5000) -> None:
+            actions.append(f"click:{self.selector}")
+
+    class FakePage:
+        url = "https://shop.riotgames.com/en-us/redeem/"
+
+        def bring_to_front(self):
+            pass
+
+        def goto(self, url: str, **kw):
+            actions.append(f"goto:{url}")
+
+        def locator(self, selector: str):
+            return FakeLocator(selector)
+
+    class FakeContext:
+        pages = [FakePage()]
+
+        def close(self):
+            actions.append("close")
+
+    class FakePlaywright:
+        def __enter__(self):
+            def fail_cdp(url):
+                raise RuntimeError("CDP not running")
+
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(
+                    connect_over_cdp=fail_cdp,
+                    launch_persistent_context=lambda user_data_dir, headless=False, **kw: FakeContext(),
+                )
+            )
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: FakePlaywright()))
+    s = _settings(tmp_path, mode="browser")
+    s = Settings(**{**s.__dict__, "auto_submit": True, "browser_profile_dir": tmp_path / "riot-profile"})
+    ok, detail = _paste_browser("RA-7VHMCLPEQ58GC3YG", s)
+    assert ok is True
+    assert any("textarea" in a and "RA-7VHMCLPEQ58GC3YG" in a for a in actions)
+    assert any(a.startswith("click:") and "submit" in a for a in actions)
+
+
+def test_paste_browser_bails_when_riotbar_login_visible(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from keyman_sniper.redeemer import _paste_browser
+
+    class FakeLocator:
+        def __init__(self, selector: str):
+            self.selector = selector
+            self.first = self
+
+        def count(self) -> int:
+            if "riotbar-link-id" in self.selector or "textarea" in self.selector:
+                return 1
+            return 0
+
+    class FakePage:
+        url = "https://shop.riotgames.com/en-us/redeem/"
+
+        def bring_to_front(self):
+            pass
+
+        def locator(self, selector: str):
+            return FakeLocator(selector)
+
+    class FakeContext:
+        pages = [FakePage()]
+
+    class FakeBrowser:
+        contexts = [FakeContext()]
+
+    class FakePlaywright:
+        def __enter__(self):
+            return types.SimpleNamespace(
+                chromium=types.SimpleNamespace(connect_over_cdp=lambda url: FakeBrowser())
+            )
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: FakePlaywright()))
+    ok, detail = _paste_browser("RA-7VHMCLPEQ58GC3YG", _settings(tmp_path, mode="browser"))
+    assert ok is False
+    assert "login" in detail.lower()

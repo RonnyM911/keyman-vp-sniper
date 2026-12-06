@@ -1,5 +1,7 @@
 .env
 state.json
+riot-profile/
+sniper.log*
 __pycache__/
 *.pyc
 .pytest_cache/

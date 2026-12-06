@@ -39,6 +39,7 @@ class Settings:
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     discord_webhook_url: str | None = None
+    browser_profile_dir: Path | None = None
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -81,6 +82,7 @@ def load_settings(env_path: Path | None = None) -> Settings:
         poll_interval = 10.0
 
     state_file = Path(os.environ.get("STATE_PATH") or "state.json")
+    profile_raw = _clean_opt(os.environ.get("BROWSER_PROFILE_DIR")) or "riot-profile"
 
     return Settings(
         channel_id=(os.environ.get("CHANNEL_ID") or DEFAULT_CHANNEL_ID).strip(),
@@ -97,4 +99,5 @@ def load_settings(env_path: Path | None = None) -> Settings:
         telegram_bot_token=_clean_opt(os.environ.get("TELEGRAM_BOT_TOKEN")),
         telegram_chat_id=_clean_opt(os.environ.get("TELEGRAM_CHAT_ID")),
         discord_webhook_url=_clean_opt(os.environ.get("DISCORD_WEBHOOK_URL")),
+        browser_profile_dir=Path(profile_raw),
     )

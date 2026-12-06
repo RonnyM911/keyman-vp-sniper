@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import logging
 import sys
 import time
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from keyman_sniper.config import Settings, load_settings
@@ -77,6 +80,44 @@ def watch_step(settings: Settings, store: SeenStore, seed_if_empty: bool = True)
     return code
 
 
+def _set_low_priority() -> None:
+    """Lower Windows process priority so background polling/OCR never lags games."""
+    if sys.platform != "win32":
+        return
+    try:
+        below_normal = 0x00004000
+        handle = ctypes.windll.kernel32.GetCurrentProcess()
+        ctypes.windll.kernel32.SetPriorityClass(handle, below_normal)
+    except Exception:
+        pass
+
+
+def _setup_windowless_logging(log_path: Path) -> None:
+    """When launched via pythonw.exe (no console), route stdout/stderr to a rotating log."""
+    if sys.stdout is not None:
+        return
+    handler = RotatingFileHandler(log_path, maxBytes=512 * 1024, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    logger = logging.getLogger("keyman_sniper.stdout")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    logger.addHandler(handler)
+
+    class _StreamAdapter:
+        def write(self, msg: str) -> int:
+            clean = msg.rstrip()
+            if clean:
+                logger.info(clean)
+            return len(msg)
+
+        def flush(self) -> None:
+            handler.flush()
+
+    adapter = _StreamAdapter()
+    sys.stdout = adapter  # type: ignore[assignment]
+    sys.stderr = adapter  # type: ignore[assignment]
+
+
 def watch_loop(
     settings: Settings,
     store: SeenStore,
@@ -89,6 +130,7 @@ def watch_loop(
         watch_step(settings, store, seed_if_empty=seed_flag)
         return
 
+    _set_low_priority()
     print(
         f"[watch] Monitoring {settings.channel_handle} ({settings.channel_id}) "
         f"every {settings.poll_interval_sec}s | mode={settings.target_mode}"
@@ -102,6 +144,25 @@ def watch_loop(
         except Exception as exc:
             print(f"[watch] Unexpected error: {exc}")
         time.sleep(settings.poll_interval_sec)
+
+
+def riot_login(settings: Settings) -> None:
+    """Open Riot Redeem page in the persistent Playwright profile for one-time sign-in."""
+    from playwright.sync_api import sync_playwright
+
+    profile_dir = settings.browser_profile_dir or Path("riot-profile")
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Открываю {settings.redeem_url} (профиль: {profile_dir}).")
+    print("Войди в свой аккаунт Riot в открывшемся окне, затем просто закрой браузер — сессия сохранится.")
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(str(profile_dir), headless=False)
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto(settings.redeem_url, wait_until="domcontentloaded", timeout=30000)
+        try:
+            page.wait_for_event("close", timeout=0)
+        except Exception:
+            pass
+        ctx.close()
 
 
 def calibrate_coords(store: SeenStore) -> None:
@@ -159,10 +220,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--redeem", action="store_true", help="Actually run remote notify / browser / client paste")
 
     sub.add_parser("calibrate", help="Save mouse coordinates for Valorant client input box")
+    sub.add_parser("riot-login", help="Sign in once to Riot Games inside the persistent browser profile")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    _setup_windowless_logging(Path("sniper.log"))
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
@@ -178,6 +241,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "calibrate":
         calibrate_coords(store)
+        return 0
+    if args.command == "riot-login":
+        riot_login(settings)
         return 0
     return 1
 

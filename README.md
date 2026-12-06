@@ -29,12 +29,12 @@
    При первом запуске скрипт запоминает текущий последний ролик в `state.json` и ждёт именно **следующий новый** выход видео.
 
 ### Выбор режима ввода (`TARGET_MODE` в `.env`)
-- `clipboard_only` — только копирует в буфер обмена + звуковой сигнал + Telegram/Discord.
-- `browser` — подключается к Chrome/Edge, запущенному с `--remote-debugging-port=9222`, и вставляет код на `redeem.riotgames.com` (если появится капча или потребуется вход, скрипт остановится и оставит код в буфере).
-  Пример запуска Chrome:
+- `browser` (по умолчанию) — заполняет код в `<textarea>` на `shop.riotgames.com/en-us/redeem/` и при `AUTO_SUBMIT=true` нажимает `Redeem Code`. Работает либо через открытый Chrome с `--remote-debugging-port=9222`, либо автоматически запускает лёгкий встроенный профиль `riot-profile/`. Перед первым использованием войди один раз в Riot-аккаунт:
   ```powershell
-  "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
+  python -m keyman_sniper.cli riot-login
   ```
+  *(Если вылезет капча или потребуется вход, скрипт остановится и оставит код в буфере обмена.)*
+- `clipboard_only` — только копирует в буфер обмена + звуковой сигнал + Telegram/Discord.
 - `client` — вставляет в открытое окно Valorant по координатам поля ввода. Перед использованием откалибруй координаты (наведи мышь на поле ввода кода в Valorant):
   ```powershell
   python -m keyman_sniper.cli calibrate

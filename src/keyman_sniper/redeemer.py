@@ -107,39 +107,74 @@ def _send_discord(webhook_url: str, text: str) -> bool:
 
 
 def _paste_browser(code: str, settings: Settings) -> tuple[bool, str]:
+    import time
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(settings.cdp_url)
-        context = browser.contexts[0] if browser.contexts else browser.new_context()
-        page = None
-        for existing in context.pages:
-            if "redeem" in existing.url.lower() or "riotgames.com" in existing.url.lower():
-                page = existing
-                break
-        if page is None:
-            page = context.new_page()
-            page.goto(settings.redeem_url, wait_until="domcontentloaded", timeout=15000)
+        own_context = False
+        context = None
+        try:
+            browser = p.chromium.connect_over_cdp(settings.cdp_url)
+            context = browser.contexts[0] if browser.contexts else browser.new_context()
+        except Exception:
+            if settings.browser_profile_dir is None:
+                raise
+            settings.browser_profile_dir.mkdir(parents=True, exist_ok=True)
+            context = p.chromium.launch_persistent_context(
+                str(settings.browser_profile_dir),
+                headless=False,
+            )
+            own_context = True
 
-        page.bring_to_front()
-        cur_url = page.url.lower()
-        if "login" in cur_url or "auth.riotgames.com" in cur_url:
-            return False, "Login required on Riot page; code is in clipboard."
+        try:
+            page = None
+            for existing in context.pages:
+                if "redeem" in existing.url.lower() or "riotgames.com" in existing.url.lower():
+                    page = existing
+                    break
+            if page is None:
+                page = context.new_page()
+                page.goto(settings.redeem_url, wait_until="domcontentloaded", timeout=15000)
 
-        # Do not attempt to bypass login walls or CAPTCHAs; hand control to user if present.
-        if page.locator("iframe[src*='captcha'], iframe[src*='hcaptcha'], iframe[src*='recaptcha']").count() > 0:
-            return False, "CAPTCHA detected on page; code is in clipboard for manual submit."
+            page.bring_to_front()
+            cur_url = page.url.lower()
+            if "login" in cur_url or "auth.riotgames.com" in cur_url:
+                return False, "Login required on Riot page; code is in clipboard."
 
-        input_loc = page.locator("input[type='text']:visible, input:not([type]):visible").first
-        if input_loc.count() == 0:
-            return False, "No visible code input field found (login may be required); code is in clipboard."
-        input_loc.fill(code, timeout=5000)
-        if settings.auto_submit:
-            submit_btn = page.locator("button[type='submit']:visible").first
-            if submit_btn.count() > 0:
-                submit_btn.click(timeout=5000)
-                return True, "Filled and submitted in browser tab."
-        return True, "Filled code in browser tab."
+            if page.locator("[data-riotbar-link-id='login']:visible").count() > 0:
+                return False, "Riot login required; run `riot-login` once (code is in clipboard)."
+
+            # Do not attempt to bypass login walls or CAPTCHAs; hand control to user if present.
+            if page.locator("iframe[src*='captcha'], iframe[src*='hcaptcha'], iframe[src*='recaptcha']").count() > 0:
+                return False, "CAPTCHA detected on page; code is in clipboard for manual submit."
+
+            input_loc = page.locator(
+                "textarea[data-cy='input']:visible, "
+                "textarea[aria-label='content code']:visible, "
+                "input[type='text']:visible, "
+                "input:not([type]):visible"
+            ).first
+            if input_loc.count() == 0:
+                return False, "No visible code input field found (login may be required); code is in clipboard."
+            input_loc.fill(code, timeout=5000)
+            if settings.auto_submit:
+                submit_btn = page.locator(
+                    "button[data-cy='submit']:visible, "
+                    "button:has-text('Redeem Code'):visible, "
+                    "button[type='submit']:visible"
+                ).first
+                if submit_btn.count() > 0:
+                    submit_btn.click(timeout=5000)
+                    if own_context:
+                        time.sleep(4)
+                    return True, "Filled and submitted in browser."
+            return True, "Filled code in browser."
+        finally:
+            if own_context and context is not None:
+                try:
+                    context.close()
+                except Exception:
+                    pass
 
 
 def _paste_client(code: str, settings: Settings) -> tuple[bool, str]:

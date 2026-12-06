@@ -8,14 +8,14 @@ import subprocess
 import sys
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-import cv2
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from keyman_sniper.config import CODE_PATTERN
 
-OcrCallable = Callable[[np.ndarray], tuple[list[Any] | None, Any]]
+OcrCallable = Callable[["np.ndarray"], tuple[list[Any] | None, Any]]
 
 _OCR_SINGLETON: OcrCallable | None = None
 
@@ -57,13 +57,15 @@ def is_dark_insert_frame(frame: np.ndarray) -> bool:
 
 
 def scan_storyboard_grid(
-    sheets: list[np.ndarray],
+    sheets: list["np.ndarray"],
     durations: list[float],
     rows: int = 3,
     cols: int = 3,
     ocr_fn: OcrCallable | None = None,
 ) -> StoryboardHit | None:
     """Scan storyboard grid images for a dark RA- code frame and return first hit."""
+    import cv2
+
     ocr = ocr_fn or _get_ocr()
     elapsed = 0.0
     cells_per_sheet = max(1, rows * cols)
@@ -112,7 +114,10 @@ def _fetch_video_info(video_url: str, timeout: float = 20.0) -> dict[str, Any] |
         return None
 
 
-def _download_sheet(url: str, timeout: float = 10.0) -> np.ndarray | None:
+def _download_sheet(url: str, timeout: float = 10.0) -> "np.ndarray | None":
+    import cv2
+    import numpy as np
+
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
